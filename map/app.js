@@ -3,7 +3,7 @@
   "use strict";
 
   // ------------------------------------------------------------------ data
-  const DATA_V = "20261122a";  // bump when web/data changes so cached files are not mixed with new code
+  const DATA_V = "20261130a";  // bump when web/data changes so cached files are not mixed with new code
   const [cj, gm, gbuf, ITAX] = await Promise.all([
     fetch("data/counties.json?v=" + DATA_V).then(r => r.json()),
     fetch("data/grid.json?v=" + DATA_V).then(r => r.json()),
@@ -22,7 +22,7 @@
   const pct = v => v == null ? "–" : v.toFixed(0) + "%";
 
   // ------------------------------------------------------------------ params & factors
-  const P = { income: 500000, spend: 35, cg: 0, housing: "own", newBuyer: true, mode: "sum", smooth: 4, opacity: 0.78, minPop: 0, stretch: true, view: "total", demo: "wa", roadW: [1, 1, 0.5], hospW: [1, 1, 1], docW: [1, 1, 0.5], dry: true };
+  const P = { income: 500000, spend: 25, cg: 0, housing: "own", newBuyer: true, mode: "sum", smooth: 4, opacity: 0.78, minPop: 0, stretch: true, view: "total", demo: "wa", roadW: [1, 1, 0.5], hospW: [1, 1, 1], docW: [1, 1, 0.5], dry: true };
 
   const DEMO = {
     wa: { label: "Non-Hispanic white + Asian", get: i => sum2(C.pct_nh_white[i], C.pct_nh_asian[i]) },
@@ -126,8 +126,8 @@
       fmt: v => v == null ? "–" : P.housing === "rent" ? "$" + Math.round(v).toLocaleString() + "/mo" : money(v),
       get: i => P.housing === "rent" ? C.rent4[i] : C.home4[i], unit: "$",
       housingToggle: true, anchors: { own: [300000, 1200000], rent: [1500, 4500] }, labels: { own: "4-bed home price", rent: "4-bed rent (monthly)" },
-      src: "Buy: Zillow ZHVI, 4-bedroom, county, latest month; counties without a Zillow series use ACS median home value × national ratio. Rent: HUD Fair Market Rent FY2026, 4 bedrooms, for the HUD rent area (metro or county) containing the county's population center. It is the 40th-percentile gross rent (rent + utilities) paid by recent movers, so a nicer house will cost more; whole metros share one value.",
-      flag: i => P.housing === "own" && C.home4_imputed[i] ? "imputed from ACS" : "" },
+      src: "Buy: Zillow ZHVI, 4-bedroom, county, latest month; counties without a Zillow series use ACS median home value × national ratio. Rent: the higher of (a) HUD Fair Market Rent FY2026, 4 bedrooms, for the HUD rent area containing the county's population center (40th-percentile gross rent paid by recent movers; whole metros share one value, so it runs low in expensive counties) and (b) a Zillow estimate: the county's typical rent ÷ typical home value (ZORI ÷ ZHVI, " + META.zori_month + ") × the 4-bed price. About 1,400 counties (≈90% of people) have Zillow rent data; the rest use HUD. Both are typical or middle rents. Listing averages are pulled up by luxury homes.",
+      flag: i => P.housing === "own" ? (C.home4_imputed[i] ? "imputed from ACS" : "") : (C.rent4[i] > C.rent4_hud[i] ? "" : "HUD Fair Market Rent (Zillow estimate missing or lower)") },
     { id: "tax", label: "Annual tax burden", color: "#ffb35c", w: 2, best: 15000, worst: 65000, log: false, fmt: money,
       get: taxDollars, unit: "$/yr",
       sub: i => { const t = taxParts(i); return t ? `income ${money(t.inc)}${P.cg > 0 ? ` (on gains ${money(t.cg)})` : ""} · sales ${money(t.sales)} · property ${P.housing === "rent" ? "in rent" : money(t.prop)}` : ""; },

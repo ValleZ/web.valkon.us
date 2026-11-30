@@ -139,3 +139,4 @@ section { border-top: 1px solid var(--line); padding: 10px 0; }
   .scroll > section:nth-child(6) { order: 6; }
   .maplibregl-ctrl-bottom-right { bottom: calc(108px + env(safe-area-inset-bottom)); }
 }
+.hint { display: inline-block; width: 1.2em; height: 1.2em; line-height: 1.2em; text-align: center; border-radius: 50%; border: 1px solid var(--muted); font-size: 0.75em; cursor: help; }

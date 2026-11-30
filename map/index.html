@@ -29,7 +29,7 @@
       <div class="kv"><label for="p-housing">Housing</label><select id="p-housing"><option value="own">Buy a 4-bed</option><option value="rent">Rent a 4-bed</option></select></div>
       <div class="kv"><label for="p-income">Household income</label><input id="p-income" type="number" step="10000" value="500000"></div>
       <div class="kv"><label for="p-cg">Long-term capital gains (% of income)</label><input id="p-cg" type="number" min="0" max="100" step="5" value="0"></div>
-      <div class="kv"><label for="p-spend">Taxable spending (% of income)</label><input id="p-spend" type="number" step="5" value="35"></div>
+      <div class="kv" title="Share of gross income spent on things charged sales tax at the register: goods, restaurant meals, cars, electronics, furniture. Leave out housing, savings, income tax, insurance, most services, airfare and hotels, medical, tuition, and groceries in states that exempt them. Rule of thumb: about 55-65% of your yearly credit card spending, divided by income. Usually 15-30%."><label for="p-spend">Taxable spending (% of income) <span class="hint">?</span></label><input id="p-spend" type="number" min="0" max="100" step="5" value="25"></div>
       <label class="chk"><input id="p-newbuyer" type="checkbox" checked> New-buyer property tax <small>(CA Prop 13 / FL Save Our Homes reset on sale)</small></label>
     </section>
 
