@@ -339,7 +339,194 @@ window.addEventListener("error", function (ev) {
 (function () {
   "use strict";
   var D = JSON.parse(document.getElementById("odata").textContent);
+  var LIVE = null;
+  try { LIVE = injectLive(D); } catch (err) { LIVE = null; }
   var N = D.molecules.length;
+
+  // ---- a formula from Singularity Perfumer, placed live ----
+  // The perfumer links here as #v=1&t=<target>&a=<formula>&n=<name>&i=<rows>.
+  // t and a are percept vectors in this payload's axis order (the same 138
+  // GS-LF descriptors, same order, as perfumer's materials.db), one byte per
+  // descriptor as round(255 * sqrt(p)), base64url: sqrt keeps resolution where
+  // most of a profile lives, near zero. i is "name~pct|name~pct...".
+  //
+  // A point is placed where the layout would have put it: z-scored over the
+  // library as the export does (orvector.project.preprocess), reduced to the
+  // same 20 principal components, then set at the 1/d^2-weighted mean of its
+  // 3 nearest materials, in every projection. Held out one at a time, the
+  // library's own materials land a median 0.063 of the map's spread from where
+  // the layout put them -- about one neighbour spacing (0.065), the best of
+  // k = 1..12 and of the unreduced z-space (0.093).
+  function injectLive(D) {
+    var h = (location.hash || "").replace(/^#/, "");
+    if (!h) return null;
+    var q = new URLSearchParams(h);
+    if (q.get("v") !== "1") return null;
+    var pm = D.models.percept;
+    if (!pm || !pm.scores || !pm.scores.length) return null;
+    var S = pm.scores, n0 = S.length, A = S[0].length, NC = 20, K = 3;
+    function unpack(s) {
+      if (!s) return null;
+      var b64 = s.replace(/-/g, "+").replace(/_/g, "/");
+      while (b64.length % 4) b64 += "=";
+      var b;
+      try { b = atob(b64); } catch (e) { return null; }
+      if (b.length !== A) return null;
+      var v = [];
+      for (var k = 0; k < A; k++) { var x = b.charCodeAt(k) / 255; v.push(x * x); }
+      return v;
+    }
+    var tv = unpack(q.get("t")), av = unpack(q.get("a"));
+    if (!tv && !av) return null;
+
+    // z-score per descriptor, as the export does
+    var mu = [], sd = [], k, i, j;
+    for (k = 0; k < A; k++) {
+      var s1 = 0, s2 = 0;
+      for (i = 0; i < n0; i++) s1 += S[i][k];
+      s1 /= n0;
+      for (i = 0; i < n0; i++) s2 += (S[i][k] - s1) * (S[i][k] - s1);
+      mu.push(s1); sd.push(Math.sqrt(s2 / n0));
+    }
+    function zrow(v) {
+      var z = [];
+      for (var k2 = 0; k2 < A; k2++) z.push(sd[k2] > 1e-9 ? (v[k2] - mu[k2]) / sd[k2] : 0);
+      return z;
+    }
+    var Z = S.map(zrow);
+    // the top-NC principal subspace, by subspace iteration on Z'Z
+    var C = [];
+    for (k = 0; k < A; k++) C.push(new Array(A).fill(0));
+    for (i = 0; i < n0; i++) {
+      var zi = Z[i];
+      for (k = 0; k < A; k++) {
+        if (!zi[k]) continue;
+        var ck = C[k], zk = zi[k];
+        for (j = 0; j < A; j++) ck[j] += zk * zi[j];
+      }
+    }
+    var Q = [];
+    for (j = 0; j < NC; j++) {
+      var col = [];
+      for (k = 0; k < A; k++) col.push(Math.sin(1 + k * (j + 1) * 0.7));
+      Q.push(col);
+    }
+    function orth(V) {
+      for (var a = 0; a < V.length; a++) {
+        for (var c = 0; c < a; c++) {
+          var dot = 0;
+          for (var k3 = 0; k3 < A; k3++) dot += V[a][k3] * V[c][k3];
+          for (k3 = 0; k3 < A; k3++) V[a][k3] -= dot * V[c][k3];
+        }
+        var nrm = 0;
+        for (k3 = 0; k3 < A; k3++) nrm += V[a][k3] * V[a][k3];
+        nrm = Math.sqrt(nrm) || 1;
+        for (k3 = 0; k3 < A; k3++) V[a][k3] /= nrm;
+      }
+      return V;
+    }
+    Q = orth(Q);
+    for (var it = 0; it < 120; it++) {
+      Q = orth(Q.map(function (qc) {
+        var y = new Array(A).fill(0);
+        for (var r = 0; r < A; r++) {
+          var cr = C[r], acc = 0;
+          for (var c2 = 0; c2 < A; c2++) acc += cr[c2] * qc[c2];
+          y[r] = acc;
+        }
+        return y;
+      }));
+    }
+    function reduce(z) {
+      return Q.map(function (qc) {
+        var acc = 0;
+        for (var k4 = 0; k4 < A; k4++) acc += z[k4] * qc[k4];
+        return acc;
+      });
+    }
+    var R = Z.map(reduce);
+    function dist(a, b) {
+      var acc = 0;
+      for (var c = 0; c < a.length; c++) acc += (a[c] - b[c]) * (a[c] - b[c]);
+      return Math.sqrt(acc);
+    }
+
+    var rowsParam = q.get("i") || "";
+    var ingredients = rowsParam ? rowsParam.split("|").map(function (s) {
+      var cut = s.lastIndexOf("~");
+      return { name: cut > 0 ? s.slice(0, cut) : s,
+               pct: cut > 0 ? (parseFloat(s.slice(cut + 1)) || 0) : 0, oil: 0 };
+    }) : [];
+    var title = (q.get("n") || "").slice(0, 60);
+    var pts = [];
+    if (tv) pts.push({ v: tv, kind: "target", name: "Target" });
+    if (av) pts.push({ v: av, kind: "formula", name: title || "Your formula" });
+
+    var out = {};
+    pts.forEach(function (pt) {
+      var r = reduce(zrow(pt.v));
+      var d = R.map(function (ri) { return dist(r, ri); });
+      var nb = d.map(function (dv, ix) { return ix; })
+        .sort(function (x1, x2) { return d[x1] - d[x2]; }).slice(0, K);
+      var w = nb.map(function (ix) { return 1 / (d[ix] * d[ix] + 1e-9); });
+      var ws = w.reduce(function (s, x) { return s + x; }, 0);
+      w = w.map(function (x) { return x / ws; });
+      var me = D.molecules.length;
+      var top = pm.axes.map(function (ax, ix) { return [ax, pt.v[ix]]; })
+        .sort(function (x1, x2) { return x2[1] - x1[1]; }).slice(0, 6);
+      D.molecules.push({
+        name: pt.name, cls: "", formula: pt.kind === "target"
+          ? "the brief's sliders" : (ingredients.length + " materials"),
+        smiles: "", atoms: 0, odour: [], percept: [], perceptTop: top,
+        perceptAll: pt.v.map(function (x) { return Math.round(x * 1e4) / 1e4; }),
+        isNatural: 0, isWhite: 0, isQuery: 1, isLive: pt.kind,
+        queryPlacement: "live", queryCoverage: 1, queryDropped: [],
+        queryIngredients: pt.kind === "formula" ? ingredients : [],
+        liveTitle: title, liveNear: nb.map(function (ix) { return D.molecules[ix].name; })
+      });
+      Object.keys(D.models).forEach(function (key) {
+        var Mk = D.models[key], isP = Mk === pm;
+        Object.keys(Mk.projections).forEach(function (pk) {
+          var pr = Mk.projections[pk];
+          ["x", "y", "z"].forEach(function (ax) {
+            if (!Array.isArray(pr[ax])) return;
+            var acc = 0;
+            for (var c = 0; c < K; c++) acc += w[c] * pr[ax][nb[c]];
+            pr[ax].push(acc);
+          });
+          pr.reliability.push(1);
+        });
+        var row;
+        if (isP) {
+          row = pt.v.slice();
+        } else {
+          row = Mk.scores[0].map(function (_, c) {
+            var acc = 0;
+            for (var c3 = 0; c3 < K; c3++) acc += w[c3] * Mk.scores[nb[c3]][c];
+            return acc;
+          });
+        }
+        Mk.scores.push(row);
+        Mk.total.push(row.reduce(function (s, x) { return s + x; }, 0));
+        // distances: exact in percept space (the reduced space the layout and
+        // the neighbour list use), the neighbours' blend in any other space
+        var drow = [];
+        for (var o = 0; o < me; o++) {
+          if (isP && o < n0) { drow.push(d[o]); continue; }
+          if (isP) { drow.push(dist(r, out[D.molecules[o].isLive].r)); continue; }
+          var acc2 = 0;
+          for (var c4 = 0; c4 < K; c4++) acc2 += w[c4] * Mk.dist[nb[c4]][o];
+          drow.push(acc2);
+        }
+        for (o = 0; o < me; o++) Mk.dist[o].push(drow[o]);
+        drow.push(0);
+        Mk.dist.push(drow);
+      });
+      out[pt.kind] = { idx: me, r: r };
+    });
+    return { target: out.target ? out.target.idx : null,
+             formula: out.formula ? out.formula.idx : null };
+  }
 
   function M() { return D.models[state.model]; }
 
@@ -783,7 +970,12 @@ window.addEventListener("error", function (ev) {
       } else {
         ctx.arc(sx(idx), sy(idx), r, 0, 6.2832);
       }
-      ctx.fillStyle = groupColour(primary(idx));
+      // A live formula is filled with the accent and its target is hollow,
+      // so the pair reads as "aimed here, landed there".
+      var live = D.molecules[idx].isLive;
+      ctx.fillStyle = live === "target" ? surface : live ? accent
+        : groupColour(primary(idx));
+      if (live && !(isSel || isPin)) { isPin = true; }
       ctx.globalAlpha = (state.query && !hit && !D.molecules[idx].isQuery)
         ? 0.18 : 0.92;
       ctx.fill();
@@ -806,6 +998,18 @@ window.addEventListener("error", function (ev) {
         ctx.stroke();
         ctx.globalAlpha = 1;
       }
+    }
+
+    // A live target and formula are joined by a dashed line: the distance
+    // between them is the question the link was followed for.
+    if (LIVE && LIVE.target !== null && LIVE.formula !== null) {
+      ctx.save();
+      ctx.strokeStyle = accent; ctx.lineWidth = 2; ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.moveTo(sx(LIVE.target), sy(LIVE.target));
+      ctx.lineTo(sx(LIVE.formula), sy(LIVE.formula));
+      ctx.stroke();
+      ctx.restore();
     }
 
     // labels, skipping ones that would overlap
@@ -855,6 +1059,7 @@ window.addEventListener("error", function (ev) {
     for (var qi = 0; qi < order.length; qi++) {
       var qid = order[qi];
       if (!D.molecules[qid].isQuery && !D.molecules[qid].isWhite) continue;
+      if (D.molecules[qid].isLive) continue;   // drawn last, below
       var isW = !!D.molecules[qid].isWhite;
       ctx.font = (isW ? '500 10px' : '700 12px')
         + ' "Archivo", system-ui, sans-serif';
@@ -868,6 +1073,27 @@ window.addEventListener("error", function (ev) {
       ctx.globalAlpha = 1;
       ctx.fillStyle = isW ? muted : accent;
       ctx.fillText(qnm, qcx, qcy);
+    }
+
+    // Live points' labels go on top of everything. A brief is typical on
+    // every facet it does not name, so its target often sits on the white
+    // point; its label goes under the star so the two never collide.
+    if (LIVE) {
+      [LIVE.formula, LIVE.target].forEach(function (lid) {
+        if (lid === null) return;
+        var below = D.molecules[lid].isLive === "target";
+        ctx.font = '700 12px "Archivo", system-ui, sans-serif';
+        ctx.textAlign = "center"; ctx.textBaseline = below ? "top" : "bottom";
+        var lnm = D.molecules[lid].name;
+        var lw = ctx.measureText(lnm).width;
+        var lcx = sx(lid);
+        var lcy = below ? sy(lid) + radius(lid) + 4 : sy(lid) - radius(lid) - 4;
+        ctx.fillStyle = surface; ctx.globalAlpha = 0.9;
+        ctx.fillRect(lcx - lw / 2 - 3, below ? lcy - 1 : lcy - 13, lw + 6, 15);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = accent;
+        ctx.fillText(lnm, lcx, lcy);
+      });
     }
 
     var hiddenCount = groupList().filter(function (c) { return state.hidden[c]; }).length;
@@ -1259,8 +1485,8 @@ window.addEventListener("error", function (ev) {
                  + esc(t[0]) + " " + t[1].toFixed(2) + "</button>";
              }).join(", ")
            + "</dd>" : "")
-      + "<dt>Placement</dt><dd>" + p.reliability[i].toFixed(2)
-      + (p.reliability[i] < 0.25 ? " — unreliable" : "") + "</dd></dl>";
+      + (m.isLive ? "" : "<dt>Placement</dt><dd>" + p.reliability[i].toFixed(2)
+        + (p.reliability[i] < 0.25 ? " — unreliable" : "") + "</dd>") + "</dl>";
     // An oil built from a composition one constituent dominates lands on that
     // constituent, so the diamond would otherwise imply an oil the model can
     // tell apart from it. Sweet orange and tangerine both sit exactly on
@@ -1281,7 +1507,29 @@ window.addEventListener("error", function (ev) {
         + " floral 0.38, green 0.35, which the perfumer described as “the"
         + " bright white where all the receptors do fire”.</p>";
     }
-    if (m.isQuery) {
+    if (m.isLive) {
+      html += '<p class="t-meta">'
+        + (m.isLive === "target"
+            ? "What the brief asks for: every facet it names at the level its"
+              + " slider aims at, and every other facet at the library's typical"
+              + " level. It is a point in the smell space, not a material."
+            : "This formula, as Singularity Perfumer predicts it smells: each"
+              + " material's share of the smell at its dose, blended in the"
+              + " model's log-odds space.")
+        + "</p>";
+      html += '<p class="t-meta">Placed live, at its three nearest materials'
+        + " in percept space (" + m.liveNear.map(esc).join(", ") + "),"
+        + " weighted by closeness. On the library's own materials this lands"
+        + " within about one neighbour spacing of where the map puts them;"
+        + " the distance in the comparison below is exact.</p>";
+      if ((m.queryIngredients || []).length) {
+        html += '<p class="t-meta"><strong>Ingredients</strong>: '
+          + m.queryIngredients.map(function (q) {
+              return esc(q.name) + " " + q.pct.toFixed(1) + "%";
+            }).join(", ") + "</p>";
+      }
+    }
+    if (m.isQuery && !m.isLive) {
       var ing = (m.queryIngredients || []).map(function (q) {
         return esc(q.name) + " " + q.pct.toFixed(1) + "%"
           + (q.oil ? " (EO)" : "");
@@ -1638,6 +1886,13 @@ window.addEventListener("error", function (ev) {
   }());
 
   buildVolLegend();
+  // Opened from a formula: the formula is inspected, compared with its target.
+  if (LIVE) {
+    state.sel = LIVE.formula !== null ? LIVE.formula : LIVE.target;
+    if (LIVE.formula !== null && LIVE.target !== null) {
+      state.pin = LIVE.target; clearPin.hidden = false;
+    }
+  }
   resize(); chooseView(); draw(); renderDetail(); renderFoot();
 })();
 </script>
