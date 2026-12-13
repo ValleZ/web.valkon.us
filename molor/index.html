@@ -352,8 +352,11 @@ window.addEventListener("error", function (ev) {
   //
   // A point is placed where the layout would have put it: z-scored over the
   // library as the export does (orvector.project.preprocess), reduced to the
-  // same 20 principal components, then set at the 1/d^2-weighted mean of its
-  // 3 nearest materials, in every projection. Held out one at a time, the
+  // same 20 principal components. t-SNE views: out-of-sample t-SNE
+  // (tsnePlace). Other views (the receptor model; the page shows only the
+  // t-SNE view): the 1/d^2-weighted mean of its 3 nearest materials, which is
+  // also the t-SNE start. (The PCA views are linear in the 20 components and
+  // could be exact, but the page offers no way to show them.) For that 3-NN rule alone, held out one at a time, the
   // library's own materials land a median 0.063 of the map's spread from where
   // the layout put them -- about one neighbour spacing (0.065), the best of
   // k = 1..12 and of the unreduced z-space (0.093).
@@ -451,6 +454,52 @@ window.addEventListener("error", function (ev) {
       return Math.sqrt(acc);
     }
 
+    // t-SNE affinities of a new point to the library: Gaussian on squared
+    // distance in the 20 components, width set for perplexity 50, as the
+    // export's TSNE(perplexity=50) did.
+    function tsneAffinities(dd) {
+      var d2 = dd.map(function (x) { return x * x; });
+      var dmin = Math.min.apply(null, d2), lo = 0, hi = Infinity, beta = 1;
+      var target = Math.log(50), P = new Array(n0);
+      for (var it2 = 0; it2 < 100; it2++) {
+        var sum = 0, H = 0, o;
+        for (o = 0; o < n0; o++) { P[o] = Math.exp(-(d2[o] - dmin) * beta); sum += P[o]; }
+        for (o = 0; o < n0; o++) { P[o] /= sum; if (P[o] > 0) H -= P[o] * Math.log(P[o]); }
+        if (Math.abs(H - target) < 1e-5) break;
+        if (H > target) { lo = beta; beta = hi === Infinity ? beta * 2 : (beta + hi) / 2; }
+        else { hi = beta; beta = (beta + lo) / 2; }
+      }
+      return P;
+    }
+
+    // Out-of-sample t-SNE (as openTSNE's transform): every material stays
+    // put and only the new point moves, down the gradient of t-SNE's own
+    // objective, from the 3-neighbour start. The export rescaled the layout;
+    // 0.7 maps it back to t-SNE's units (best of 0.3..2). Held out one at a
+    // time, materials land a median 0.047 of the spread from their spot (3-NN
+    // alone: 0.063); the worst tenth 0.104 (3-NN: 0.163) (2026-12-12).
+    function tsnePlace(pr, axes, P, start) {
+      var SC = 0.7, nd = axes.length, o, c;
+      var Y = start.map(function (v) { return v / SC; }), vel = new Array(nd).fill(0);
+      var cols = axes.map(function (ax) { return pr[ax]; });
+      var kk = new Array(n0), diff = new Array(n0);
+      for (var step = 0; step < 300; step++) {
+        var ksum = 0;
+        for (o = 0; o < n0; o++) {
+          var df = [], r2 = 0;
+          for (c = 0; c < nd; c++) { var e = Y[c] - cols[c][o] / SC; df.push(e); r2 += e * e; }
+          diff[o] = df; kk[o] = 1 / (1 + r2); ksum += kk[o];
+        }
+        var g = new Array(nd).fill(0);
+        for (o = 0; o < n0; o++) {
+          var f = 4 * (P[o] - kk[o] / ksum) * kk[o];
+          for (c = 0; c < nd; c++) g[c] += f * diff[o][c];
+        }
+        for (c = 0; c < nd; c++) { vel[c] = 0.8 * vel[c] - g[c]; Y[c] += vel[c]; }
+      }
+      return Y.map(function (v) { return v * SC; });
+    }
+
     var rowsParam = q.get("i") || "";
     var ingredients = rowsParam ? rowsParam.split("|").map(function (s) {
       var cut = s.lastIndexOf("~");
@@ -484,16 +533,19 @@ window.addEventListener("error", function (ev) {
         queryIngredients: pt.kind === "formula" ? ingredients : [],
         liveTitle: title, liveNear: nb.map(function (ix) { return D.molecules[ix].name; })
       });
+      var P = tsneAffinities(d);
       Object.keys(D.models).forEach(function (key) {
         var Mk = D.models[key], isP = Mk === pm;
         Object.keys(Mk.projections).forEach(function (pk) {
           var pr = Mk.projections[pk];
-          ["x", "y", "z"].forEach(function (ax) {
-            if (!Array.isArray(pr[ax])) return;
+          var axes = ["x", "y", "z"].filter(function (ax) { return Array.isArray(pr[ax]); });
+          var y0 = axes.map(function (ax) {
             var acc = 0;
             for (var c = 0; c < K; c++) acc += w[c] * pr[ax][nb[c]];
-            pr[ax].push(acc);
+            return acc;
           });
+          var y = isP && /^tsne/.test(pk) ? tsnePlace(pr, axes, P, y0) : y0;
+          axes.forEach(function (ax, c) { pr[ax].push(y[c]); });
           pr.reliability.push(1);
         });
         var row;
@@ -1030,6 +1082,7 @@ window.addEventListener("error", function (ev) {
       }
       for (var q = 0; q < prio.length; q++) {
         var id2 = prio[q];
+        if (D.molecules[id2].isLive) continue;   // their own labels, drawn last
         if (is3D() && depth(id2) < frontCut
             && id2 !== state.sel && id2 !== state.pin && !matches(id2)) continue;
         if (state.query && !matches(id2) && id2 !== state.sel && id2 !== state.pin) continue;
@@ -1517,11 +1570,13 @@ window.addEventListener("error", function (ev) {
               + " material's share of the smell at its dose, blended in the"
               + " model's log-odds space.")
         + "</p>";
-      html += '<p class="t-meta">Placed live, at its three nearest materials'
-        + " in percept space (" + m.liveNear.map(esc).join(", ") + "),"
-        + " weighted by closeness. On the library's own materials this lands"
-        + " within about one neighbour spacing of where the map puts them;"
-        + " the distance in the comparison below is exact.</p>";
+      html += '<p class="t-meta">Nearest materials in percept space: '
+        + m.liveNear.map(esc).join(", ") + ". The map is a t-SNE layout,"
+        + " which has no formula for new points, so this one is placed where"
+        + " t-SNE itself would put it with every material held still. Tried on"
+        + " the library's own materials, that lands them typically"
+        + " three-quarters of a neighbour spacing from their spot. The distance"
+        + " in the comparison below is exact.</p>";
       if ((m.queryIngredients || []).length) {
         html += '<p class="t-meta"><strong>Ingredients</strong>: '
           + m.queryIngredients.map(function (q) {
